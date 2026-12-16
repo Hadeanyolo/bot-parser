@@ -1,0 +1,14 @@
+# AstrBot installs these through its normal plugin installation flow.
+# Core is included in this plugin; no separate botparser-core install is needed.
+aiofiles>=23.2.1
+anyio>=4,<5
+cryptography>45
+curl-cffi==0.16.3
+httpx>=0.27,<1
+msgspec>=0.20,<1
+pydantic>=2.10,<3
+qrcode>=8,<9
+typing-extensions>=4.12
+ujson==5.13.0
+yarl>=1.9,<2
+filelock>=3.18

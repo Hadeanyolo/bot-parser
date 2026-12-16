@@ -1,0 +1,320 @@
+{
+  "triggers": {
+    "type": "object",
+    "description": "群聊触发（独立 OR；私聊无需触发）",
+    "items": {
+      "at": {
+        "type": "bool",
+        "default": true,
+        "description": "@Bot"
+      },
+      "link": {
+        "type": "bool",
+        "default": true,
+        "description": "识别链接",
+        "hint": "QQ 小程序卡片仅在本项开启、@Bot / 回复 Bot / 命令前缀三项全部关闭时解析；普通文本链接仍按四项 OR 判断。"
+      },
+      "reply": {
+        "type": "bool",
+        "default": false,
+        "description": "回复 Bot（发送者未知不命中）"
+      },
+      "command": {
+        "type": "bool",
+        "default": true,
+        "description": "命令前缀"
+      },
+      "prefix": {
+        "type": "string",
+        "default": "/parse",
+        "description": "命令前缀（实际文本开头）"
+      }
+    }
+  },
+  "groups": {
+    "type": "template_list",
+    "default": [],
+    "description": "QQ群白名单（默认空，只需填写群号）",
+    "templates": {
+      "group": {
+        "name": "群授权",
+        "items": {
+          "platform_id": {
+            "type": "string",
+            "default": "",
+            "description": "旧配置的平台实例限定",
+            "invisible": true
+          },
+          "bot_id": {
+            "type": "string",
+            "default": "",
+            "description": "旧配置的机器人限定",
+            "invisible": true
+          },
+          "group_id": {
+            "type": "string",
+            "default": "",
+            "description": "QQ 群号"
+          },
+          "enabled": {
+            "type": "bool",
+            "default": true,
+            "description": "启用此群"
+          },
+          "websites": {
+            "type": "list",
+            "default": [
+              "douyin",
+              "bilibili",
+              "rednote",
+              "x"
+            ],
+            "description": "允许网站",
+            "options": [
+              "douyin",
+              "bilibili",
+              "rednote",
+              "x"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "private_enabled": {
+    "type": "bool",
+    "default": false,
+    "description": "启用私聊"
+  },
+  "private_users": {
+    "type": "template_list",
+    "default": [],
+    "description": "私聊用户白名单（填写允许使用者的 QQ 号）",
+    "templates": {
+      "user": {
+        "name": "用户授权",
+        "items": {
+          "platform_id": {
+            "type": "string",
+            "default": "",
+            "description": "旧配置的平台实例限定",
+            "invisible": true
+          },
+          "bot_id": {
+            "type": "string",
+            "default": "",
+            "description": "旧配置的机器人限定",
+            "invisible": true
+          },
+          "user_id": {
+            "type": "string",
+            "default": "",
+            "description": "用户 QQ 号"
+          }
+        }
+      }
+    }
+  },
+  "websites": {
+    "type": "object",
+    "description": "网站全局参数（群级仅授权）",
+    "items": {
+      "douyin": {
+        "type": "object",
+        "description": "抖音",
+        "items": {
+          "max_size_mb": {
+            "type": "int",
+            "default": 150,
+            "description": "单文件大小上限 MiB"
+          },
+          "max_duration_seconds": {
+            "type": "int",
+            "default": 600,
+            "description": "时长上限（秒）"
+          },
+          "retries": {
+            "type": "int",
+            "default": 2,
+            "description": "每阶段失败重试次数（0–5）"
+          }
+        }
+      },
+      "bilibili": {
+        "type": "object",
+        "description": "B 站",
+        "items": {
+          "max_size_mb": {
+            "type": "int",
+            "default": 150,
+            "description": "单文件大小上限 MiB"
+          },
+          "max_duration_seconds": {
+            "type": "int",
+            "default": 600,
+            "description": "时长上限（秒）"
+          },
+          "retries": {
+            "type": "int",
+            "default": 2,
+            "description": "每阶段失败重试次数（0–5）"
+          },
+          "bili_quality": {
+            "type": "int",
+            "default": 80,
+            "description": "B 站画质上限",
+            "options": [
+              16,
+              32,
+              64,
+              80,
+              100,
+              112,
+              116,
+              120,
+              127
+            ]
+          }
+        }
+      },
+      "rednote": {
+        "type": "object",
+        "description": "小红书",
+        "items": {
+          "max_size_mb": {
+            "type": "int",
+            "default": 150,
+            "description": "单文件大小上限 MiB"
+          },
+          "max_duration_seconds": {
+            "type": "int",
+            "default": 600,
+            "description": "时长上限（秒）"
+          },
+          "retries": {
+            "type": "int",
+            "default": 2,
+            "description": "每阶段失败重试次数（0–5）"
+          }
+        }
+      },
+      "x": {
+        "type": "object",
+        "description": "X",
+        "items": {
+          "max_size_mb": {
+            "type": "int",
+            "default": 150,
+            "description": "单文件大小上限 MiB"
+          },
+          "max_duration_seconds": {
+            "type": "int",
+            "default": 600,
+            "description": "时长上限（秒）"
+          },
+          "retries": {
+            "type": "int",
+            "default": 2,
+            "description": "每阶段失败重试次数（0–5）"
+          }
+        }
+      }
+    }
+  },
+  "limits": {
+    "type": "object",
+    "description": "下载、缓存和排队保护",
+    "items": {
+      "concurrency": {
+        "type": "int",
+        "default": 1,
+        "description": "并发解析数"
+      },
+      "queue_size": {
+        "type": "int",
+        "default": 2,
+        "description": "短队列容量"
+      },
+      "user_jobs_per_minute": {
+        "type": "int",
+        "default": 3,
+        "description": "用户每分钟任务数"
+      },
+      "global_jobs_per_minute": {
+        "type": "int",
+        "default": 5,
+        "description": "全局每分钟任务数"
+      },
+      "cache_ttl_seconds": {
+        "type": "int",
+        "default": 600,
+        "description": "发送后保留 / 缓存 TTL（秒）"
+      },
+      "residual_ttl_seconds": {
+        "type": "int",
+        "default": 3600,
+        "description": "未知发送及重启残留 TTL（秒）",
+        "hint": "不得短于常规缓存 TTL；发送未知时使用此保留期。"
+      },
+      "cache_max_mb": {
+        "type": "int",
+        "default": 1024,
+        "description": "缓存容量 MiB"
+      },
+      "metadata_timeout_seconds": {
+        "type": "float",
+        "default": 15.0,
+        "description": "元数据超时（秒）"
+      },
+      "download_timeout_seconds": {
+        "type": "float",
+        "default": 120.0,
+        "description": "下载总超时（秒）"
+      },
+      "no_progress_timeout_seconds": {
+        "type": "float",
+        "default": 30.0,
+        "description": "下载无进度超时（秒）"
+      },
+      "ffmpeg_timeout_seconds": {
+        "type": "float",
+        "default": 45.0,
+        "description": "FFmpeg 超时（秒）"
+      },
+      "total_timeout_seconds": {
+        "type": "float",
+        "default": 240.0,
+        "description": "排队及解析总超时（秒）"
+      }
+    }
+  },
+  "send_timeout_seconds": {
+    "type": "float",
+    "default": 120,
+    "description": "每次官方发送超时（秒）"
+  },
+  "forward_sender_name": {
+    "type": "string",
+    "default": "BotParser",
+    "description": "转载署名",
+    "hint": "合并转发中各条消息的显示名；留空使用 BotParser，不更改原作者内容或机器人昵称。"
+  },
+  "reaction_emoji_enabled": {
+    "type": "bool",
+    "default": true,
+    "description": "解析时附表情回应",
+    "hint": "确认接管群消息后立即尝试给原消息附表情；回应失败不影响解析，私聊不附表情。"
+  },
+  "reaction_emoji_id": {
+    "type": "string",
+    "default": "127827",
+    "description": "回应表情 ID",
+    "hint": "填写一个 NapCat 支持的 QQ 表情数字 ID，默认 127827；不填写表情文字。"
+  },
+  "cards": {
+    "type": "bool",
+    "default": false,
+    "description": "预留卡片渲染开关（本版本不生效）",
+    "hint": "本版本不生效。打开本插件详情 → 可视化视图 → settings，查看实际依赖/版本、渲染路径及镜像/部署安装步骤；页面仅只读查询，不执行安装。"
+  }
+}

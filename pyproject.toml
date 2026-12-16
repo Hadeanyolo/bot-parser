@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "botparser-core"
+version = "0.2.7"
+description = "In-process media parsing core for Douyin, Bilibili, RedNote and X"
+readme = "README.md"
+requires-python = ">=3.11"
+license-files = ["third_party/PARSER_LITE_LICENSE"]
+dependencies = [
+  "aiofiles>=23.2.1",
+  "anyio>=4,<5",
+  "cryptography>45",
+  "curl_cffi>=0.15,<1",
+  "httpx>=0.27,<1",
+  "msgspec>=0.20,<1",
+  "pydantic>=2.10,<3",
+  "qrcode>=8,<9",
+  "typing-extensions>=4.12",
+  "ujson>=5,<6",
+  "yarl>=1.9,<2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "build>=1,<2"]
+adapter = ["filelock>=3.18"]
+
+[tool.setuptools.packages.find]
+include = ["botparser*"]
+
+[tool.setuptools.package-data]
+"botparser._vendor.parser_lite" = ["**/*.desc", "render/templates/*", "**/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

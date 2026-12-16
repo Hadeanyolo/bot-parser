@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BotParser · 渲染状态与安装说明</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+    dt { font-weight: 600; } dd { margin: 0 0 1rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: light-dark(#f1f3f5, #25282c); }
+    summary, button { cursor: pointer; } button { padding: .4rem .8rem; }
+  </style>
+</head>
+<body>
+  <h1>渲染状态与安装说明</h1>
+  <p>卡片开关仍在插件原生配置表单中。本版本尚无可用渲染路径，开启开关或仅安装依赖均不生效；普通媒体解析可用。</p>
+  <p id="query-status" role="status" aria-live="polite">正在查询宿主状态……</p>
+  <dl>
+    <dt>Blitz-Py 依赖</dt><dd id="dependency">尚未读取</dd>
+    <dt>渲染路径</dt><dd id="render-path">unavailable（本版本未实现）</dd>
+    <dt>卡片开关</dt><dd id="cards">尚未读取</dd>
+  </dl>
+  <button id="refresh" type="button">刷新状态</button>
+  <details id="installation">
+    <summary>查看镜像 / 部署安装步骤（仅说明）</summary>
+    <p>本页面只查询状态，不执行安装、下载或部署。当前版本不需要为预留开关安装任何渲染依赖。</p>
+    <ol>
+      <li>未来有可用渲染实现时，固定已获授权的 AstrBot 基础镜像 digest，在独立候选中构建。保留旧镜像与配置用于回滚，不直接修改运行中的生产容器。</li>
+      <li>由部署者离线准备匹配候选 Python ABI、CPU 和 glibc 的 Blitz-Py wheel 及其依赖，放入 <code>wheelhouse/</code>；记录版本与 SHA256。将已核实许可的 CJK 字体放入 <code>fonts/</code>。下面的 0.6.0 仅为固定版本示例，实施时先核实匹配 wheel。</li>
+      <li>在宿主现有镜像构建流程中加入以下步骤；将基础镜像占位值替换为已批准的固定 digest：
+        <pre>FROM &lt;已批准的AstrBot镜像@sha256:固定digest&gt;
+COPY wheelhouse/ /opt/botparser-wheelhouse/
+RUN python -m pip install --no-index --find-links=/opt/botparser-wheelhouse "blitz-py==0.6.0" &amp;&amp; python -m pip check
+COPY fonts/ /usr/local/share/fonts/botparser/</pre>
+      </li>
+      <li>按现有候选部署流程保留 <code>/AstrBot/data</code> 挂载，候选与真实 OneBot 及账号隔离。核对依赖、字体和中文样张，再验证模板、图片及内存限制；仅可 import 不算渲染通过。</li>
+      <li>渲染实现和样张通过后才可声明路径可用。本版本始终为 <code>render_path=unavailable</code>；生产切换仍需里程碑三及单独部署授权。</li>
+    </ol>
+  </details>
+  <script type="module" src="./status.js"></script>
+</body>
+</html>

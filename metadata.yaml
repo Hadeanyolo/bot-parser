@@ -1,0 +1,9 @@
+name: botparser
+display_name: BotParser
+author: Hadeanyolo
+desc: 解析抖音、哔哩哔哩、小红书和 X 分享链接，支持群聊与私聊授权。
+version: 0.2.7
+repo: https://github.com/Hadeanyolo/bot-parser
+astrbot_version: '>=4.29.3'
+support_platforms:
+  - aiocqhttp

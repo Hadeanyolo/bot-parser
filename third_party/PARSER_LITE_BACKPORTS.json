@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "baseline_commit": "dd33596729691d2fa8a8257d180502d41335ce2a",
+  "baseline_tree": "bb6edca605e04898f708061a2c5fd8fb40040d0f",
+  "reviewed_standalone_commit": "36e7624650395f54a298eecbbc45fcafe54955c2",
+  "reviewed_main_commit": "270f8e75a9eeda70d74241557245faf3fb489782",
+  "files": {
+    "src/nonebot_plugin_parser_lite/parsers/x/__init__.py": {
+      "baseline_blob": "89ee9a3d764e41f86270e9e2abdadbc0dde91414",
+      "sha256": "5bff0d55455f01be488d30c25f14e95bf70a5dc1b10979d1696d8b6cc9ec5a69"
+    },
+    "src/nonebot_plugin_parser_lite/parsers/x/model.py": {
+      "baseline_blob": "5e47f6e31766224e75b13cd2742512c1740316a4",
+      "sha256": "fd4b19d5d2a63c2fc100592b085461a47744fd0d1b85752aab1d4894d08d0d25"
+    }
+  }
+}

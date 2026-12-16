@@ -1,0 +1,17 @@
+.venv/
+.uv-cache/
+.tmp/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.parser-lite/
+
+# Private operations and agent handoffs never belong in the public plugin.
+/docs/DEPLOYMENT.md
+/docs/HANDOFF.md
+/docs/MILESTONE_*_PROMPT.md
+/deploy/
+/.private/

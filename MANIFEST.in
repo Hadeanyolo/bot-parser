@@ -1,0 +1,6 @@
+include third_party/*
+include docs/DEVELOPMENT.md
+include main.py metadata.yaml _conf_schema.json requirements.txt logo.png
+recursive-include tools *.py
+recursive-include views *.html *.js
+recursive-include tests *.py *.cjs

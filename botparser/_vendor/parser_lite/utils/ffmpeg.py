@@ -1,0 +1,495 @@
+import asyncio
+from fractions import Fraction
+import hashlib
+import json
+import math
+from typing import Any
+
+from anyio import Path
+
+from .cache import CacheManager
+from .common import fmt_size, make_filename
+from .log import logger
+
+
+class FFmpeg:
+    _available: bool | None = None
+
+    @classmethod
+    def generate_file_name(cls, *args: Path) -> str:
+        """
+        根据若干路径（或字符串）生成一个稳定的 MD5 文件名（不带扩展名）
+        """
+        parts = [arg.stem for arg in args]
+        raw = ",".join(sorted(parts))
+        return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+    @classmethod
+    async def _run(cls, command: str, cmd: list[str]) -> bytes:
+        from ..config import pconfig
+        process = await asyncio.create_subprocess_exec(
+            command, *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(process.communicate(), pconfig.ffmpeg_timeout)
+        except BaseException:
+            if process.returncode is None:
+                process.kill()
+            await process.communicate()
+            raise
+        if process.returncode:
+            raise RuntimeError(f"{command} exited with code {process.returncode}")
+        return stdout
+
+    @classmethod
+    async def exec_ffmpeg(cls, cmd: list[str]) -> None:
+        await cls._run("ffmpeg", cmd)
+
+    @classmethod
+    async def exec_probe(cls, cmd: list[str]) -> bytes:
+        return await cls._run("ffprobe", cmd)
+
+    @classmethod
+    async def _probe_media(cls, media_path: Path) -> dict[str, Any]:
+        """读取合成所需的媒体时长、帧率和流信息。"""
+        stdout = await cls.exec_probe(
+            [
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream="
+                "codec_type,duration,avg_frame_rate,r_frame_rate",
+                "-of",
+                "json",
+                str(media_path),
+            ]
+        )
+
+        try:
+            return json.loads(stdout)
+        except (TypeError, json.JSONDecodeError) as e:
+            raise RuntimeError(f"ffprobe 返回了无效数据: {media_path}") from e
+
+    @staticmethod
+    def _get_duration(probe: dict[str, Any], media_path: Path) -> float:
+        raw_duration = probe.get("format", {}).get("duration")
+        try:
+            duration = float(raw_duration)
+        except (TypeError, ValueError):
+            duration = 0
+
+        if not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError(f"无法获取有效的媒体时长: {media_path}")
+        return duration
+
+    @staticmethod
+    def _get_video_frame_rate(probe: dict[str, Any], video_path: Path) -> str:
+        video_stream = next(
+            (
+                stream
+                for stream in probe.get("streams", [])
+                if stream.get("codec_type") == "video"
+            ),
+            None,
+        )
+        if video_stream is None:
+            raise RuntimeError(f"未找到视频流: {video_path}")
+
+        for key in ("avg_frame_rate", "r_frame_rate"):
+            raw_rate = video_stream.get(key)
+            try:
+                if raw_rate and Fraction(raw_rate) > 0:
+                    return str(raw_rate)
+            except (ValueError, ZeroDivisionError):
+                continue
+        raise RuntimeError(f"无法获取有效的视频帧率: {video_path}")
+
+    @staticmethod
+    def _format_filter_number(value: float) -> str:
+        return f"{value:.9f}".rstrip("0").rstrip(".")
+
+    @staticmethod
+    def _validate_live_loop(loop: int) -> None:
+        if isinstance(loop, bool) or not isinstance(loop, int) or loop < 1:
+            raise ValueError("loop 必须是大于等于 1 的整数")
+
+    @classmethod
+    async def _get_live_output_path(
+        cls,
+        image_path: Path,
+        video_path: Path,
+        bgm_path: Path | None,
+        file_name: str | None,
+        loop: int,
+        has_bgm: bool,
+    ) -> Path:
+        if file_name is None:
+            cache_key = ",".join(
+                (
+                    str(image_path),
+                    str(video_path),
+                    str(bgm_path) if has_bgm else "",
+                    f"loop={loop}",
+                )
+            )
+            file_name = hashlib.md5(cache_key.encode("utf-8")).hexdigest()
+
+        cache_dir = await CacheManager.ensure_dir(CacheManager.MEDIA)
+        return cache_dir / f"{make_filename(file_name)}.mp4"
+
+    @staticmethod
+    def _build_live_inputs(video_path: Path, image_path: Path, loop: int) -> list[str]:
+        # 多读取一轮可避免部分可变帧率素材在末段 trim 时缺最后一帧。
+        return [
+            "-stream_loop",
+            str(loop),
+            "-i",
+            str(video_path),
+            "-loop",
+            "1",
+            "-i",
+            str(image_path),
+        ]
+
+    @classmethod
+    def _build_live_filter(
+        cls, duration: float, video_fps: str, loop: int
+    ) -> tuple[list[str], float]:
+        fade_duration = min(0.5, max(0.12, duration * 0.18))
+        static_duration = 2.5
+        filter_parts = cls._build_live_segments(
+            duration, video_fps, static_duration, loop
+        )
+        composed_duration, last_label = cls._append_live_transitions(
+            filter_parts, duration, static_duration, fade_duration, loop
+        )
+        filter_parts.append(f"[{last_label}]null[outv]")
+        return filter_parts, composed_duration
+
+    @classmethod
+    def _build_live_segments(
+        cls, duration: float, video_fps: str, static_duration: float, loop: int
+    ) -> list[str]:
+        filter_parts = [
+            "[0:v]setpts=PTS-STARTPTS,settb=1/1000,"
+            f"format=yuv420p,setsar=1,fps={video_fps}[vbase]",
+            "[1:v]setpts=PTS-STARTPTS,settb=1/1000,"
+            f"format=yuv420p,setsar=1,fps={video_fps}[still_base]",
+        ]
+        filter_parts.extend(cls._build_live_split_filters(loop))
+
+        formatted_duration = cls._format_filter_number(duration)
+        for index in range(loop):
+            start = cls._format_filter_number(duration * index)
+            filter_parts.extend(
+                (
+                    f"[vsplit{index}]trim=start={start}:duration={formatted_duration},"
+                    f"setpts=PTS-STARTPTS,settb=1/1000[v{index}]",
+                    f"[still{index}][v{index}]"
+                    f"scale2ref=iw:ih:flags=lanczos[s{index}raw][v{index}r]",
+                    f"[s{index}raw]trim=duration={static_duration},"
+                    f"setpts=PTS-STARTPTS,settb=1/1000[s{index}]",
+                )
+            )
+        return filter_parts
+
+    @staticmethod
+    def _build_live_split_filters(loop: int) -> tuple[str, str]:
+        if loop == 1:
+            return "[vbase]null[vsplit0]", "[still_base]null[still0]"
+
+        split_labels = "".join(f"[vsplit{i}]" for i in range(loop))
+        still_labels = "".join(f"[still{i}]" for i in range(loop))
+        return (
+            f"[vbase]split={loop}{split_labels}",
+            f"[still_base]split={loop}{still_labels}",
+        )
+
+    @classmethod
+    def _append_live_transitions(
+        cls,
+        filter_parts: list[str],
+        duration: float,
+        static_duration: float,
+        fade_duration: float,
+        loop: int,
+    ) -> tuple[float, str]:
+        formatted_fade = cls._format_filter_number(fade_duration)
+        video_fade_offset = cls._format_filter_number(max(0, duration - fade_duration))
+        last_label = "x_s0"
+        filter_parts.append(
+            f"[v0r][s0]xfade=transition=fade:duration={formatted_fade}:"
+            f"offset={video_fade_offset}[{last_label}]"
+        )
+        composed_duration = duration + static_duration - fade_duration
+
+        for index in range(1, loop):
+            to_video_label = f"x_v{index}"
+            to_still_label = f"x_s{index}"
+            offset_to_video = cls._format_filter_number(
+                max(0, composed_duration - fade_duration)
+            )
+            filter_parts.append(
+                f"[{last_label}][v{index}r]xfade=transition=fade:"
+                f"duration={formatted_fade}:offset={offset_to_video}"
+                f"[{to_video_label}]"
+            )
+            composed_duration += duration - fade_duration
+            offset_to_still = cls._format_filter_number(
+                max(0, composed_duration - fade_duration)
+            )
+            filter_parts.append(
+                f"[{to_video_label}][s{index}]xfade=transition=fade:"
+                f"duration={formatted_fade}:offset={offset_to_still}"
+                f"[{to_still_label}]"
+            )
+            composed_duration += static_duration - fade_duration
+            last_label = to_still_label
+
+        return composed_duration, last_label
+
+    @classmethod
+    async def _configure_live_audio(
+        cls,
+        inputs: list[str],
+        filter_parts: list[str],
+        bgm_path: Path | None,
+        has_bgm: bool,
+        composed_duration: float,
+    ) -> tuple[list[str], list[str], list[str]]:
+        if not has_bgm or bgm_path is None:
+            return ["-map", "0:a?"], ["-c:a", "aac"], []
+
+        bgm_probe = await cls._probe_media(bgm_path)
+        bgm_duration = cls._get_duration(bgm_probe, bgm_path)
+        if bgm_loop := max(0, math.ceil(composed_duration / bgm_duration) - 1):
+            inputs.extend(("-stream_loop", str(bgm_loop)))
+        inputs.extend(("-i", str(bgm_path)))
+        filter_parts.append("[2:a]anull[outa]")
+        return (
+            ["-map", "[outa]"],
+            ["-c:a", "aac", "-b:a", "192k"],
+            ["-shortest"],
+        )
+
+    @staticmethod
+    def _build_live_command(
+        inputs: list[str],
+        filter_parts: list[str],
+        audio_map: list[str],
+        audio_output: list[str],
+        finish_mode: list[str],
+        output_path: Path,
+    ) -> list[str]:
+        return [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            *inputs,
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[outv]",
+            *audio_map,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            *audio_output,
+            "-pix_fmt",
+            "yuv420p",
+            *finish_mode,
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+
+    @classmethod
+    async def is_available(cls) -> bool:
+        if cls._available is not None:
+            return cls._available
+
+        try:
+            await cls.exec_ffmpeg(["-version"])
+        except Exception:
+            cls._available = False
+        else:
+            cls._available = True
+        return cls._available
+
+    @classmethod
+    async def remux_to_mp4(cls, input_path: Path, output_path: Path) -> Path:
+        """
+        将 ts / fmp4 等容器转封装为 mp4，不重编码。
+        """
+        cmd = [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-probesize",
+            "50M",
+            "-analyzeduration",
+            "100M",
+            "-i",
+            str(input_path),
+            "-c",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            str(output_path),
+        ]
+        try:
+            await cls.exec_ffmpeg(cmd)
+        except BaseException:
+            await output_path.unlink(missing_ok=True)
+            raise
+        return output_path
+
+    @classmethod
+    async def merge_av(
+        cls, v_path: Path, a_path: Path, file_name: str | None = None
+    ) -> Path:
+        """合并视频和音频
+
+        :param v_path: 视频文件路径
+        :param a_path: 音频文件路径
+        :param file_name: 输出文件名
+        """
+        file_name = file_name or cls.generate_file_name(v_path, a_path)
+        cache_dir = await CacheManager.ensure_dir(CacheManager.MEDIA)
+        output_path = cache_dir / f"{make_filename(file_name)}.mp4"
+        if await output_path.exists():
+            return output_path
+        logger.info(f"Merging {v_path.name} and {a_path.name} to {output_path.name}")
+
+        cmd = [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(v_path),
+            "-i",
+            str(a_path),
+            # 纯封装层合并：不重编码，最快
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-movflags",
+            "+faststart",  # 将 moov 前移，优化流式播放
+            str(output_path),
+        ]
+
+        from ..config import pconfig
+        from ..exception import SizeLimitException
+        from ....observability import MEDIA_TRACE_ID, logger as perf_logger
+        import time
+        combined = (await v_path.stat()).st_size + (await a_path.stat()).st_size
+        if combined > pconfig.max_size * 1024 * 1024:
+            raise SizeLimitException(combined / 1024 / 1024)
+        started = time.perf_counter()
+        try:
+            await cls.exec_ffmpeg(cmd)
+        except BaseException:
+            await output_path.unlink(missing_ok=True)
+            raise
+        finally:
+            perf_logger.debug("media_perf trace=%s stage=ffmpeg_merge elapsed_ms=%.1f input_bytes=%d", MEDIA_TRACE_ID.get(), (time.perf_counter() - started) * 1000, combined)
+        logger.success(f"Merged {output_path.name}, {await fmt_size(output_path)}")
+        return output_path
+
+    @classmethod
+    async def merge_to_live_mp4(
+        cls,
+        image_path: Path,
+        video_path: Path,
+        bgm_path: Path | None = None,
+        file_name: str | None = None,
+        loop: int = 1,
+    ) -> Path:
+        """
+        合并图片和视频为 iPhone Live Photo 视频
+
+        :param image_path: 图片文件路径
+        :param video_path: 视频文件路径
+        :param bgm_path: 背景音乐文件路径
+        :param file_name: 输出文件名
+        :param loop: 视频与静态图组合的循环次数
+        """
+        cls._validate_live_loop(loop)
+        has_bgm = bool(bgm_path and await bgm_path.exists())
+        output_path = await cls._get_live_output_path(
+            image_path, video_path, bgm_path, file_name, loop, has_bgm
+        )
+        if await output_path.exists():
+            return output_path
+
+        video_probe = await cls._probe_media(video_path)
+        duration = cls._get_duration(video_probe, video_path)
+        video_fps = cls._get_video_frame_rate(video_probe, video_path)
+        inputs = cls._build_live_inputs(video_path, image_path, loop)
+        filter_parts, composed_duration = cls._build_live_filter(
+            duration, video_fps, loop
+        )
+        from ..config import pconfig
+        from ..exception import DurationLimitException
+        if composed_duration > pconfig.duration_maximum:
+            raise DurationLimitException(composed_duration)
+        audio_options = await cls._configure_live_audio(
+            inputs, filter_parts, bgm_path, has_bgm, composed_duration
+        )
+        cmd = cls._build_live_command(inputs, filter_parts, *audio_options, output_path)
+        try:
+            await cls.exec_ffmpeg(cmd)
+        except BaseException:
+            await output_path.unlink(missing_ok=True)
+            raise
+        return output_path
+
+    @classmethod
+    async def convert_audio_to_mp3(
+        cls, audio_path: Path, file_name: str | None = None
+    ) -> Path:
+        """
+        将任意音频文件转码为 mp3。
+
+        :param audio_path: 输入音频文件路径
+        :param file_name: 输出文件名（不含扩展名），为空时根据输入路径生成稳定名称
+        :return: 转码后的 mp3 文件路径
+        """
+        file_name = file_name or cls.generate_file_name(audio_path)
+        cache_dir = await CacheManager.ensure_dir(CacheManager.MEDIA)
+        output_path = cache_dir / f"{make_filename(file_name)}.mp3"
+
+        if await output_path.exists():
+            return output_path
+
+        logger.info(
+            f"Converting audio '{audio_path.name}' to mp3 as '{output_path.name}'"
+        )
+
+        cmd = [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(audio_path),
+            "-vn",  # 明确丢弃视频流（若有）
+            "-acodec",
+            "libmp3lame",  # 使用 mp3 编码器
+            str(output_path),
+        ]
+
+        await cls.exec_ffmpeg(cmd)
+        logger.success(
+            f"Converted to mp3: {output_path.name}, size={await fmt_size(output_path)}"
+        )
+        return output_path
